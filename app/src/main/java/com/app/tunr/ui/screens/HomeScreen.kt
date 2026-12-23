@@ -1,7 +1,7 @@
 package com.app.tunr.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,12 +21,14 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -40,6 +42,7 @@ import com.app.tunr.data.Track
 import com.app.tunr.ui.components.ArtworkThumb
 import com.app.tunr.ui.components.TrackRowItem
 import com.app.tunr.ui.components.TunrIcons
+import com.app.tunr.ui.components.bouncyClickable
 import com.app.tunr.ui.theme.LocalTunrColors
 import com.app.tunr.ui.theme.TunrRed
 
@@ -77,7 +80,7 @@ fun HomeScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.background),
-        contentPadding = PaddingValues(bottom = 170.dp)
+        contentPadding = PaddingValues(bottom = 185.dp)
     ) {
         // Large iOS 26 Header
         item(key = "home_header") {
@@ -92,30 +95,31 @@ fun HomeScreen(
                 Text(
                     text = "Home",
                     color = colors.onBackground,
-                    fontSize = 34.sp,
+                    fontSize = 36.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.8).sp
+                    letterSpacing = (-0.9).sp
                 )
 
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
                         .background(colors.elevatedSurface)
-                        .clickable(onClick = onOpenSettings),
+                        .border(0.75.dp, colors.divider, CircleShape)
+                        .bouncyClickable(0.86f, onClick = onOpenSettings),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = TunrIcons.PersonCircle,
                         contentDescription = "Settings",
                         tint = TunrRed,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(30.dp)
                     )
                 }
             }
         }
 
-        // Top Picks / Made For You (Apple Music Signature Big Cards)
+        // Top Picks for You
         item(key = "top_picks_title") {
             SectionHeader(title = "Top Picks for You")
         }
@@ -125,20 +129,22 @@ fun HomeScreen(
                 contentPadding = PaddingValues(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Signature Replay 2026 Card (308710.jpg inspired)
+                // Signature Replay 2026 Card (308710.jpg)
                 item(key = "replay_card") {
                     Box(
                         modifier = Modifier
                             .width(248.dp)
-                            .height(292.dp)
-                            .clip(RoundedCornerShape(18.dp))
+                            .height(294.dp)
+                            .bouncyClickable(0.95f) { onAlbumClick(replayPlaylist) }
+                            .shadow(12.dp, RoundedCornerShape(20.dp), ambientColor = Color(0xFF0A8F53), spotColor = Color(0xFF0A8F53))
+                            .clip(RoundedCornerShape(20.dp))
                             .background(
                                 Brush.linearGradient(
-                                    listOf(Color(0xFF1EC97C), Color(0xFF0A8F53), Color(0xFF065E35))
+                                    listOf(Color(0xFF22D986), Color(0xFF0C9B5B), Color(0xFF05522F))
                                 )
                             )
-                            .clickable { onAlbumClick(replayPlaylist) }
-                            .padding(18.dp)
+                            .border(0.8.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(20.dp))
+                            .padding(20.dp)
                     ) {
                         Column(
                             modifier = Modifier.fillMaxSize(),
@@ -152,12 +158,12 @@ fun HomeScreen(
                                     imageVector = TunrIcons.Sparkles,
                                     contentDescription = null,
                                     tint = Color.White,
-                                    modifier = Modifier.size(15.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                                 Text(
                                     text = "TUNR REPLAY",
-                                    color = Color.White.copy(alpha = 0.9f),
-                                    fontSize = 11.sp,
+                                    color = Color.White.copy(alpha = 0.92f),
+                                    fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     letterSpacing = 0.8.sp
                                 )
@@ -165,23 +171,24 @@ fun HomeScreen(
 
                             Text(
                                 text = "'26",
-                                color = Color.White.copy(alpha = 0.92f),
-                                fontSize = 92.sp,
+                                color = Color.White.copy(alpha = 0.94f),
+                                fontSize = 96.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = (-4).sp
+                                letterSpacing = (-4.5).sp
                             )
 
                             Column {
                                 Text(
                                     text = "Replay 2026",
                                     color = Color.White,
-                                    fontSize = 20.sp,
+                                    fontSize = 21.sp,
                                     fontWeight = FontWeight.Bold
                                 )
+                                Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = "Lagu favorit & top chart pilihanmu",
-                                    color = Color.White.copy(alpha = 0.84f),
-                                    fontSize = 13.sp,
+                                    color = Color.White.copy(alpha = 0.86f),
+                                    fontSize = 13.5.sp,
                                     maxLines = 2
                                 )
                             }
@@ -191,70 +198,66 @@ fun HomeScreen(
 
                 // Featured New Albums
                 items(newAlbums.take(6), key = { "pick_${it.id}" }) { album ->
-                    Column(
+                    Box(
                         modifier = Modifier
-                            .width(220.dp)
-                            .clickable { onAlbumClick(album) }
+                            .width(240.dp)
+                            .height(294.dp)
+                            .bouncyClickable(0.95f) { onAlbumClick(album) }
+                            .shadow(10.dp, RoundedCornerShape(20.dp))
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(colors.elevatedSurface)
+                            .border(0.75.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(20.dp))
                     ) {
+                        if (!album.artworkUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = album.artworkUrl,
+                                contentDescription = album.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                         Box(
                             modifier = Modifier
-                                .size(220.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(colors.elevatedSurface)
-                        ) {
-                            if (!album.artworkUrl.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = album.artworkUrl,
-                                    contentDescription = album.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        Brush.verticalGradient(
-                                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        colorStops = arrayOf(
+                                            0.0f to Color.Transparent,
+                                            0.50f to Color.Transparent,
+                                            1.0f to Color.Black.copy(alpha = 0.84f)
                                         )
                                     )
-                            )
-                            Column(
-                                modifier = Modifier
-                                    .align(Alignment.BottomStart)
-                                    .padding(14.dp)
-                            ) {
-                                Text(
-                                    text = album.genre.ifBlank { "FEATURED" }.uppercase(),
-                                    color = Color.White.copy(alpha = 0.8f),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
                                 )
-                                Text(
-                                    text = album.title,
-                                    color = Color.White,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = album.artist,
-                                    color = Color.White.copy(alpha = 0.85f),
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = album.artist,
-                            color = colors.secondaryText,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
                         )
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(16.dp)
+                        ) {
+                            Text(
+                                text = album.genre.ifBlank { "FEATURED" }.uppercase(),
+                                color = Color.White.copy(alpha = 0.82f),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.6.sp
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = album.title,
+                                color = Color.White,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = album.artist,
+                                color = Color.White.copy(alpha = 0.86f),
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -268,20 +271,20 @@ fun HomeScreen(
             item(key = "recent_row") {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     items(recentlyPlayed.take(12), key = { "rec_${it.id}" }) { track ->
                         Column(
                             modifier = Modifier
-                                .width(136.dp)
-                                .clickable { onTrackClick(track, recentlyPlayed) }
+                                .width(142.dp)
+                                .bouncyClickable(0.95f) { onTrackClick(track, recentlyPlayed) }
                         ) {
-                            ArtworkThumb(url = track.artworkUrl, size = 136.dp, cornerRadius = 12.dp)
-                            Spacer(modifier = Modifier.height(6.dp))
+                            ArtworkThumb(url = track.artworkUrl, size = 142.dp, cornerRadius = 14.dp)
+                            Spacer(modifier = Modifier.height(7.dp))
                             Text(
                                 text = track.title,
                                 color = colors.onBackground,
-                                fontSize = 13.5.sp,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -289,7 +292,7 @@ fun HomeScreen(
                             Text(
                                 text = track.artist,
                                 color = colors.secondaryText,
-                                fontSize = 12.sp,
+                                fontSize = 12.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -299,16 +302,16 @@ fun HomeScreen(
             }
         }
 
-        // Made For You Mixes (306198.jpg inspired)
+        // Made For You Mixes (306198.jpg)
         item(key = "made_for_you_title") {
             SectionHeader(title = "Made for You")
         }
 
         item(key = "made_for_you_row") {
             val mixes = listOf(
-                Triple("Chill Mix", "Santai & akustik pilihan", Pair(Color(0xFF2855AE), Color(0xFF47B5FF))),
-                Triple("Get Up! Mix", "Energi tinggi untuk mulai hari", Pair(Color(0xFFE94E25), Color(0xFFFF9F45))),
-                Triple("Favorites Mix", "Lagu yang paling kamu suka", Pair(Color(0xFFFA233B), Color(0xFFFF6B8B)))
+                Triple("Chill Mix", "Santai & akustik pilihan", Pair(Color(0xFF2454B5), Color(0xFF3FA9F5))),
+                Triple("Get Up! Mix", "Energi tinggi untuk mulai hari", Pair(Color(0xFFEB4A24), Color(0xFFFF9B42))),
+                Triple("Favorites Mix", "Lagu yang paling kamu suka", Pair(Color(0xFFFA233B), Color(0xFFFF688B)))
             )
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 20.dp),
@@ -333,36 +336,48 @@ fun HomeScreen(
                     )
                     Box(
                         modifier = Modifier
-                            .width(190.dp)
-                            .height(190.dp)
-                            .clip(RoundedCornerShape(16.dp))
+                            .width(196.dp)
+                            .height(196.dp)
+                            .bouncyClickable(0.94f) { onAlbumClick(mixAlbum) }
+                            .clip(RoundedCornerShape(18.dp))
                             .background(Brush.linearGradient(listOf(grad.first, grad.second)))
-                            .clickable { onAlbumClick(mixAlbum) }
-                            .padding(16.dp)
+                            .border(0.75.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(18.dp))
+                            .padding(18.dp)
                     ) {
                         Column(
                             modifier = Modifier.fillMaxSize(),
                             verticalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(
-                                text = "Tunr Music",
-                                color = Color.White.copy(alpha = 0.85f),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = TunrIcons.MusicNote,
+                                    contentDescription = null,
+                                    tint = Color.White.copy(alpha = 0.9f),
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "Tunr Music",
+                                    color = Color.White.copy(alpha = 0.9f),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                             Column {
                                 Text(
                                     text = title,
                                     color = Color.White,
-                                    fontSize = 22.sp,
+                                    fontSize = 24.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    lineHeight = 25.sp
+                                    lineHeight = 27.sp
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
                                     text = sub,
-                                    color = Color.White.copy(alpha = 0.86f),
-                                    fontSize = 12.sp,
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    fontSize = 12.5.sp,
                                     maxLines = 2
                                 )
                             }
@@ -385,6 +400,11 @@ fun HomeScreen(
                 onClick = { onTrackClick(track, topCharts) },
                 onMoreClick = { onAddToUpNext(track) }
             )
+            HorizontalDivider(
+                modifier = Modifier.padding(start = 85.dp, end = 20.dp),
+                color = colors.divider,
+                thickness = 0.5.dp
+            )
         }
 
         // Artists Spotlight
@@ -396,22 +416,22 @@ fun HomeScreen(
             item(key = "artists_row") {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     items(artists, key = { "art_${it.first}" }) { (artistName, artUrl) ->
                         Column(
                             modifier = Modifier
-                                .width(104.dp)
-                                .clickable { onArtistClick(artistName) },
+                                .width(106.dp)
+                                .bouncyClickable(0.93f) { onArtistClick(artistName) },
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            ArtworkThumb(url = artUrl, size = 96.dp, cornerRadius = 48.dp)
-                            Spacer(modifier = Modifier.height(6.dp))
+                            ArtworkThumb(url = artUrl, size = 100.dp, cornerRadius = 50.dp)
+                            Spacer(modifier = Modifier.height(7.dp))
                             Text(
                                 text = artistName,
                                 color = colors.onBackground,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Medium,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -432,17 +452,17 @@ fun SectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 10.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = title,
             color = colors.onBackground,
-            fontSize = 21.sp,
+            fontSize = 22.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.4).sp
+            letterSpacing = (-0.5).sp
         )
-        Spacer(modifier = Modifier.width(4.dp))
+        Spacer(modifier = Modifier.width(5.dp))
         Icon(
             imageVector = TunrIcons.ChevronRight,
             contentDescription = null,

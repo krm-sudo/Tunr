@@ -12,13 +12,17 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
@@ -36,11 +40,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.app.tunr.data.AlbumInfo
 import com.app.tunr.data.ArtistInfo
 import com.app.tunr.data.LocalMusicRepository
@@ -148,7 +152,6 @@ private fun TunrRootHost(
     var newAlbums by remember { mutableStateOf<List<AlbumInfo>>(emptyList()) }
     var activeStationId by remember { mutableStateOf<String?>(null) }
 
-    // Detail screen dynamic loading state
     var detailTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
     var detailLoading by remember { mutableStateOf(false) }
     var loadedArtist by remember { mutableStateOf<ArtistInfo?>(null) }
@@ -178,7 +181,6 @@ private fun TunrRootHost(
         }
     }
 
-    // Refresh overlay permission when returning from system Settings
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -192,14 +194,12 @@ private fun TunrRootHost(
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
-    // Sync audio engine & Dynamic Island overlay with persisted settings
     LaunchedEffect(settings.crossfadeSeconds, settings.eqPreset, settings.dynamicIsland.enabled, hasOverlayPermission) {
         TunrPlayerManager.setCrossfadeSeconds(settings.crossfadeSeconds)
         TunrPlayerManager.applyEqPreset(settings.eqPreset)
         DynamicIslandService.syncService(context, settings.dynamicIsland.enabled)
     }
 
-    // Initial data bootstrap: local audio + live online charts & releases
     LaunchedEffect(Unit) {
         if (hasAudioPermission) {
             localTracks = localRepo.scanLocalTracks()
@@ -216,7 +216,6 @@ private fun TunrRootHost(
         launch { newAlbums = onlineRepo.fetchNewReleases() }
     }
 
-    // Scroll states for automatic iOS 26 Dock collapse on scroll
     val homeListState = rememberLazyListState()
     val newListState = rememberLazyListState()
     val radioListState = rememberLazyListState()
@@ -237,7 +236,7 @@ private fun TunrRootHost(
     var manualDockExpanded by remember { mutableStateOf(false) }
     val isScrolledDown by remember(activeListState) {
         derivedStateOf {
-            activeListState.firstVisibleItemIndex > 0 || activeListState.firstVisibleItemScrollOffset > 140
+            activeListState.firstVisibleItemIndex > 0 || activeListState.firstVisibleItemScrollOffset > 160
         }
     }
     LaunchedEffect(isScrolledDown) {
@@ -296,139 +295,154 @@ private fun TunrRootHost(
     val rootBackdrop = rememberLayerBackdrop()
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Content layer captured by Kyant0 Liquid Glass Backdrop
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .layerBackdrop(rootBackdrop)
         ) {
-            when (val dest = destination) {
-                TunrDestination.RootTabs -> {
-                    when (selectedTab) {
-                        TunrTab.HOME -> HomeScreen(
-                            listState = homeListState,
-                            topCharts = topCharts,
-                            newAlbums = newAlbums,
-                            recentlyPlayed = playbackState.recentlyPlayed,
-                            localTracks = localTracks,
+            AnimatedContent(
+                targetState = Pair(destination, selectedTab),
+                transitionSpec = {
+                    (fadeIn(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)) +
+                        scaleIn(
+                            initialScale = 0.97f,
+                            animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
+                        ))
+                        .togetherWith(
+                            fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
+                                scaleOut(targetScale = 0.98f, animationSpec = spring(stiffness = Spring.StiffnessMedium))
+                        )
+                },
+                label = "MainScreenTransition"
+            ) { (dest, tab) ->
+                when (dest) {
+                    TunrDestination.RootTabs -> {
+                        when (tab) {
+                            TunrTab.HOME -> HomeScreen(
+                                listState = homeListState,
+                                topCharts = topCharts,
+                                newAlbums = newAlbums,
+                                recentlyPlayed = playbackState.recentlyPlayed,
+                                localTracks = localTracks,
+                                currentTrackId = playbackState.currentTrack?.id,
+                                favoriteIds = favoriteIds,
+                                onTrackClick = { track, list ->
+                                    val idx = list.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                                    TunrPlayerManager.playQueue(list, idx)
+                                },
+                                onAlbumClick = openAlbum,
+                                onArtistClick = openArtist,
+                                onOpenSettings = { showSettings = true },
+                                onToggleFavorite = { t -> scope.launch { preferences.toggleFavorite(t.id) } },
+                                onAddToUpNext = { TunrPlayerManager.addToUpNext(it) }
+                            )
+
+                            TunrTab.NEW -> NewScreen(
+                                listState = newListState,
+                                newAlbums = newAlbums,
+                                topCharts = topCharts,
+                                currentTrackId = playbackState.currentTrack?.id,
+                                favoriteIds = favoriteIds,
+                                onAlbumClick = openAlbum,
+                                onTrackClick = { track, list ->
+                                    val idx = list.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                                    TunrPlayerManager.playQueue(list, idx)
+                                },
+                                onGenreClick = { genre ->
+                                    searchInitialQuery = genre
+                                    destination = TunrDestination.Search
+                                },
+                                onAddToUpNext = { TunrPlayerManager.addToUpNext(it) }
+                            )
+
+                            TunrTab.RADIO -> RadioScreen(
+                                listState = radioListState,
+                                activeStationId = activeStationId,
+                                onPlayStation = playRadioStation
+                            )
+
+                            TunrTab.LIBRARY -> LibraryScreen(
+                                listState = libraryListState,
+                                localTracks = localTracks,
+                                onlineCharts = topCharts,
+                                favoriteIds = favoriteIds,
+                                hasAudioPermission = hasAudioPermission,
+                                currentTrackId = playbackState.currentTrack?.id,
+                                onRequestAudioPermission = { permLauncher.launch(arrayOf(audioPermission)) },
+                                onRescanLocal = {
+                                    scope.launch { localTracks = localRepo.scanLocalTracks() }
+                                },
+                                onTrackClick = { track, list ->
+                                    val idx = list.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                                    TunrPlayerManager.playQueue(list, idx)
+                                },
+                                onAlbumClick = openAlbum,
+                                onOpenSettings = { showSettings = true },
+                                onAddToUpNext = { TunrPlayerManager.addToUpNext(it) }
+                            )
+                        }
+                    }
+
+                    is TunrDestination.AlbumDetail -> {
+                        AlbumDetailScreen(
+                            backdrop = rootBackdrop,
+                            listState = detailListState,
+                            album = dest.album,
+                            tracks = detailTracks,
+                            isLoading = detailLoading,
                             currentTrackId = playbackState.currentTrack?.id,
                             favoriteIds = favoriteIds,
+                            onBack = { destination = TunrDestination.RootTabs },
+                            onPlayAll = { list, shuf -> TunrPlayerManager.playQueue(list, 0, shuffle = shuf) },
                             onTrackClick = { track, list ->
                                 val idx = list.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
                                 TunrPlayerManager.playQueue(list, idx)
                             },
-                            onAlbumClick = openAlbum,
                             onArtistClick = openArtist,
-                            onOpenSettings = { showSettings = true },
-                            onToggleFavorite = { t -> scope.launch { preferences.toggleFavorite(t.id) } },
                             onAddToUpNext = { TunrPlayerManager.addToUpNext(it) }
                         )
+                    }
 
-                        TunrTab.NEW -> NewScreen(
-                            listState = newListState,
-                            newAlbums = newAlbums,
-                            topCharts = topCharts,
+                    is TunrDestination.ArtistDetail -> {
+                        ArtistDetailScreen(
+                            backdrop = rootBackdrop,
+                            listState = detailListState,
+                            artist = loadedArtist ?: dest.artist,
+                            isLoading = detailLoading,
                             currentTrackId = playbackState.currentTrack?.id,
                             favoriteIds = favoriteIds,
-                            onAlbumClick = openAlbum,
+                            onBack = { destination = TunrDestination.RootTabs },
+                            onPlayAll = { list, shuf -> TunrPlayerManager.playQueue(list, 0, shuffle = shuf) },
                             onTrackClick = { track, list ->
                                 val idx = list.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
                                 TunrPlayerManager.playQueue(list, idx)
                             },
-                            onGenreClick = { genre ->
-                                searchInitialQuery = genre
-                                destination = TunrDestination.Search
-                            },
+                            onAlbumClick = openAlbum,
                             onAddToUpNext = { TunrPlayerManager.addToUpNext(it) }
                         )
+                    }
 
-                        TunrTab.RADIO -> RadioScreen(
-                            listState = radioListState,
-                            activeStationId = activeStationId,
-                            onPlayStation = playRadioStation
-                        )
-
-                        TunrTab.LIBRARY -> LibraryScreen(
-                            listState = libraryListState,
+                    TunrDestination.Search -> {
+                        SearchScreen(
+                            initialQuery = searchInitialQuery,
                             localTracks = localTracks,
-                            onlineCharts = topCharts,
-                            favoriteIds = favoriteIds,
-                            hasAudioPermission = hasAudioPermission,
+                            onlineRepo = onlineRepo,
                             currentTrackId = playbackState.currentTrack?.id,
-                            onRequestAudioPermission = { permLauncher.launch(arrayOf(audioPermission)) },
-                            onRescanLocal = {
-                                scope.launch { localTracks = localRepo.scanLocalTracks() }
-                            },
+                            favoriteIds = favoriteIds,
+                            onBack = { destination = TunrDestination.RootTabs },
                             onTrackClick = { track, list ->
                                 val idx = list.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
                                 TunrPlayerManager.playQueue(list, idx)
                             },
                             onAlbumClick = openAlbum,
-                            onOpenSettings = { showSettings = true },
                             onAddToUpNext = { TunrPlayerManager.addToUpNext(it) }
                         )
                     }
                 }
-
-                is TunrDestination.AlbumDetail -> {
-                    AlbumDetailScreen(
-                        backdrop = rootBackdrop,
-                        listState = detailListState,
-                        album = dest.album,
-                        tracks = detailTracks,
-                        isLoading = detailLoading,
-                        currentTrackId = playbackState.currentTrack?.id,
-                        favoriteIds = favoriteIds,
-                        onBack = { destination = TunrDestination.RootTabs },
-                        onPlayAll = { list, shuf -> TunrPlayerManager.playQueue(list, 0, shuffle = shuf) },
-                        onTrackClick = { track, list ->
-                            val idx = list.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-                            TunrPlayerManager.playQueue(list, idx)
-                        },
-                        onArtistClick = openArtist,
-                        onAddToUpNext = { TunrPlayerManager.addToUpNext(it) }
-                    )
-                }
-
-                is TunrDestination.ArtistDetail -> {
-                    ArtistDetailScreen(
-                        backdrop = rootBackdrop,
-                        listState = detailListState,
-                        artist = loadedArtist ?: dest.artist,
-                        isLoading = detailLoading,
-                        currentTrackId = playbackState.currentTrack?.id,
-                        favoriteIds = favoriteIds,
-                        onBack = { destination = TunrDestination.RootTabs },
-                        onPlayAll = { list, shuf -> TunrPlayerManager.playQueue(list, 0, shuffle = shuf) },
-                        onTrackClick = { track, list ->
-                            val idx = list.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-                            TunrPlayerManager.playQueue(list, idx)
-                        },
-                        onAlbumClick = openAlbum,
-                        onAddToUpNext = { TunrPlayerManager.addToUpNext(it) }
-                    )
-                }
-
-                TunrDestination.Search -> {
-                    SearchScreen(
-                        initialQuery = searchInitialQuery,
-                        localTracks = localTracks,
-                        onlineRepo = onlineRepo,
-                        currentTrackId = playbackState.currentTrack?.id,
-                        favoriteIds = favoriteIds,
-                        onBack = { destination = TunrDestination.RootTabs },
-                        onTrackClick = { track, list ->
-                            val idx = list.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-                            TunrPlayerManager.playQueue(list, idx)
-                        },
-                        onAlbumClick = openAlbum,
-                        onAddToUpNext = { TunrPlayerManager.addToUpNext(it) }
-                    )
-                }
             }
         }
 
-        // Persistent Floating iOS 26 Crystal Liquid Glass Bottom Dock + MiniPlayer
+        // Persistent Floating iOS 26 Sliding Liquid Glass Bottom Dock + MiniPlayer
         if (!showNowPlaying && !showSettings) {
             TunrLiquidBottomDock(
                 backdrop = rootBackdrop,
@@ -459,11 +473,11 @@ private fun TunrRootHost(
             visible = showNowPlaying,
             enter = slideInVertically(
                 initialOffsetY = { it },
-                animationSpec = spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow)
-            ) + fadeIn(),
+                animationSpec = spring(dampingRatio = 0.84f, stiffness = 300f)
+            ) + fadeIn(spring(stiffness = Spring.StiffnessMediumLow)),
             exit = slideOutVertically(
                 targetOffsetY = { it },
-                animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMedium)
+                animationSpec = spring(dampingRatio = 0.90f, stiffness = 380f)
             ) + fadeOut()
         ) {
             NowPlayingOverlay(
@@ -488,8 +502,14 @@ private fun TunrRootHost(
         // Full Settings & Dynamic Island Placement Studio
         AnimatedVisibility(
             visible = showSettings,
-            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+            enter = slideInVertically(
+                initialOffsetY = { it },
+                animationSpec = spring(dampingRatio = 0.86f, stiffness = 320f)
+            ) + fadeIn(),
+            exit = slideOutVertically(
+                targetOffsetY = { it },
+                animationSpec = spring(dampingRatio = 0.90f, stiffness = 380f)
+            ) + fadeOut()
         ) {
             SettingsSheet(
                 settings = settings,

@@ -6,11 +6,17 @@ import android.media.audiofx.Equalizer
 import android.net.Uri
 import android.os.Build
 import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.app.tunr.data.EqPreset
 import com.app.tunr.data.LyricLine
 import com.app.tunr.data.OnlineMusicRepository
@@ -30,7 +36,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 
 data class PlaybackUiState(
     val currentTrack: Track? = null,
@@ -63,10 +70,11 @@ object TunrPlayerManager {
     private var resolveJob: Job? = null
     private var lyricsJob: Job? = null
     private var paletteJob: Job? = null
+    private var statusJob: Job? = null
 
     private var crossfadeSeconds: Int = 0
     private var currentEqPreset: EqPreset = EqPreset.FLAT
-    private var pendingTrackToPlay: Track? = null
+    private var attemptedPreviewFallback: Boolean = false
 
     private val _state = MutableStateFlow(PlaybackUiState())
     val state: StateFlow<PlaybackUiState> = _state.asStateFlow()
@@ -89,6 +97,18 @@ object TunrPlayerManager {
                 onTrackEnded()
             }
         }
+
+        override fun onPlayerError(error: PlaybackException) {
+            val track = _state.value.currentTrack
+            val preview = track?.previewUrl?.takeIf { it.isNotBlank() }
+            if (track != null && !track.isLocal && !attemptedPreviewFallback && preview != null) {
+                attemptedPreviewFallback = true
+                playResolvedUri(track, preview, isPreviewFallback = true)
+            } else {
+                _state.update { it.copy(isBuffering = false, isPlaying = false) }
+                showTemporaryStatus("Gagal memuat stream, coba lagu lain")
+            }
+        }
     }
 
     fun init(context: Context, prefs: TunrPreferences, repo: OnlineMusicRepository) {
@@ -96,31 +116,46 @@ object TunrPlayerManager {
         appContext = context.applicationContext
         preferences = prefs
         onlineRepo = repo
+        getOrCreatePlayer(context.applicationContext)
         startPositionTicker()
     }
 
     @OptIn(UnstableApi::class)
-    fun attachServicePlayer(player: ExoPlayer) {
-        exoPlayer?.removeListener(playerListener)
-        exoPlayer = player
-        player.addListener(playerListener)
+    fun getOrCreatePlayer(context: Context): ExoPlayer {
+        exoPlayer?.let { return it }
+        val appCtx = context.applicationContext
+
+        val okHttpClient = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+
+        val httpFactory = OkHttpDataSource.Factory(okHttpClient)
+            .setUserAgent("Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36")
+        val dataSourceFactory = DefaultDataSource.Factory(appCtx, httpFactory)
+
+        val audioAttributes = AudioAttributes.Builder()
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .setUsage(C.USAGE_MEDIA)
+            .build()
+
+        val created = ExoPlayer.Builder(appCtx)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setAudioAttributes(audioAttributes, true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .build()
+
+        created.addListener(playerListener)
+        exoPlayer = created
         applyEqPreset(currentEqPreset)
-        pendingTrackToPlay?.let { track ->
-            pendingTrackToPlay = null
-            loadAndPlayTrack(track)
-        }
+        return created
     }
 
-    fun detachServicePlayer() {
-        runCatching { equalizer?.release() }
-        equalizer = null
-        exoPlayer?.removeListener(playerListener)
-        exoPlayer = null
-    }
-
-    private fun ensureServiceStarted() {
+    private fun startBackgroundServiceIfPossible() {
         val ctx = appContext ?: return
-        if (exoPlayer != null) return
         val intent = Intent(ctx, TunrPlaybackService::class.java)
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -150,7 +185,6 @@ object TunrPlayerManager {
                 statusMessage = null
             )
         }
-        ensureServiceStarted()
         loadAndPlayTrack(chosen)
     }
 
@@ -170,8 +204,9 @@ object TunrPlayerManager {
             val list = s.queue.toMutableList()
             val insertIdx = (s.currentIndex + 1).coerceIn(0, list.size)
             list.add(insertIdx, track)
-            s.copy(queue = list, statusMessage = "Ditambahkan ke Up Next")
+            s.copy(queue = list)
         }
+        showTemporaryStatus("Ditambahkan ke Playing Next")
     }
 
     fun playAtIndex(index: Int) {
@@ -189,7 +224,6 @@ object TunrPlayerManager {
                 statusMessage = null
             )
         }
-        ensureServiceStarted()
         loadAndPlayTrack(chosen)
     }
 
@@ -197,16 +231,19 @@ object TunrPlayerManager {
         resolveJob?.cancel()
         lyricsJob?.cancel()
         paletteJob?.cancel()
+        attemptedPreviewFallback = false
 
-        // Load artwork dominant palette
-        appContext?.let { ctx ->
-            paletteJob = scope.launch {
-                val pal = extractArtworkPalette(ctx, track.artworkUrl)
-                _state.update { it.copy(artworkPalette = pal) }
-            }
+        val ctx = appContext ?: return
+        getOrCreatePlayer(ctx)
+        startBackgroundServiceIfPossible()
+
+        // Dominant palette extraction
+        paletteJob = scope.launch {
+            val pal = extractArtworkPalette(ctx, track.artworkUrl)
+            _state.update { it.copy(artworkPalette = pal) }
         }
 
-        // Load synced offline/online lyrics
+        // Synced offline/online lyrics
         onlineRepo?.let { repo ->
             lyricsJob = scope.launch {
                 _state.update { it.copy(isLoadingLyrics = true, lyrics = emptyList()) }
@@ -215,73 +252,88 @@ object TunrPlayerManager {
             }
         }
 
-        val player = exoPlayer
-        if (player == null) {
-            pendingTrackToPlay = track
+        // Fast path for local files
+        if (track.isLocal && !track.audioUri.isNullOrBlank()) {
+            playResolvedUri(track, track.audioUri, isPreviewFallback = false)
             return
         }
 
         resolveJob = scope.launch {
             _state.update { it.copy(isBuffering = true, statusMessage = null) }
-            val resolvedUrl = if (track.isLocal && !track.audioUri.isNullOrBlank()) {
-                track.audioUri
+            val resolved = onlineRepo?.resolveStreamUrl(track)
+            if (resolved.isNullOrBlank()) {
+                val preview = track.previewUrl?.takeIf { it.isNotBlank() }
+                if (preview != null) {
+                    attemptedPreviewFallback = true
+                    playResolvedUri(track, preview, isPreviewFallback = true)
+                } else {
+                    _state.update { it.copy(isBuffering = false, isPlaying = false) }
+                    showTemporaryStatus("Stream tidak tersedia untuk lagu ini")
+                }
             } else {
-                onlineRepo?.resolveStreamUrl(track)
+                val isPrev = resolved == track.previewUrl
+                if (isPrev) attemptedPreviewFallback = true
+                playResolvedUri(track, resolved, isPreviewFallback = isPrev)
             }
+        }
+    }
 
-            if (resolvedUrl.isNullOrBlank()) {
-                _state.update {
-                    it.copy(
-                        isBuffering = false,
-                        isPlaying = false,
-                        statusMessage = "Stream tidak tersedia, coba lagu lain"
-                    )
-                }
-                return@launch
+    private fun playResolvedUri(track: Track, uriString: String, isPreviewFallback: Boolean) {
+        val ctx = appContext ?: return
+        val player = getOrCreatePlayer(ctx)
+
+        val metadata = MediaMetadata.Builder()
+            .setTitle(track.title)
+            .setArtist(track.artist)
+            .setAlbumTitle(track.album)
+            .apply {
+                track.artworkUrl?.let { setArtworkUri(Uri.parse(it)) }
             }
+            .build()
 
-            val metadata = MediaMetadata.Builder()
-                .setTitle(track.title)
-                .setArtist(track.artist)
-                .setAlbumTitle(track.album)
-                .apply {
-                    track.artworkUrl?.let { setArtworkUri(Uri.parse(it)) }
-                }
-                .build()
+        val mediaItem = MediaItem.Builder()
+            .setMediaId(track.id)
+            .setUri(uriString)
+            .setMediaMetadata(metadata)
+            .build()
 
-            val mediaItem = MediaItem.Builder()
-                .setMediaId(track.id)
-                .setUri(resolvedUrl)
-                .setMediaMetadata(metadata)
-                .build()
+        player.setMediaItem(mediaItem)
+        player.prepare()
+        player.playWhenReady = true
 
-            player.setMediaItem(mediaItem)
-            player.prepare()
-            if (crossfadeSeconds > 0) {
-                player.volume = 0.08f
-                player.play()
+        if (isPreviewFallback) {
+            showTemporaryStatus("Memutar preview AAC (server penuh)")
+        }
+
+        if (crossfadeSeconds > 0) {
+            player.volume = 0.08f
+            player.play()
+            scope.launch {
                 val steps = 12
                 val stepDelay = (crossfadeSeconds * 1000L / steps).coerceIn(40L, 400L)
                 for (i in 1..steps) {
                     delay(stepDelay)
                     player.volume = (i.toFloat() / steps.toFloat()).coerceIn(0.08f, 1f)
                 }
-            } else {
-                player.volume = 1f
-                player.play()
             }
+        } else {
+            player.volume = 1f
+            player.play()
+        }
+    }
+
+    private fun showTemporaryStatus(msg: String) {
+        statusJob?.cancel()
+        _state.update { it.copy(statusMessage = msg) }
+        statusJob = scope.launch {
+            delay(2800L)
+            _state.update { it.copy(statusMessage = null) }
         }
     }
 
     fun togglePlayPause() {
-        val player = exoPlayer
-        if (player == null) {
-            _state.value.currentTrack?.let {
-                ensureServiceStarted()
-                loadAndPlayTrack(it)
-            }
-            return
-        }
+        val ctx = appContext ?: return
+        val player = getOrCreatePlayer(ctx)
         if (player.isPlaying) {
             player.pause()
         } else {
@@ -405,7 +457,7 @@ object TunrPlayerManager {
                     val dur = p.duration.takeIf { it > 0L } ?: _state.value.durationMs
                     _state.update { it.copy(positionMs = pos, durationMs = dur) }
                 }
-                delay(120L)
+                delay(100L)
             }
         }
     }

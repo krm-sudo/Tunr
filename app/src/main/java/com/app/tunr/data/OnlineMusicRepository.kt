@@ -14,8 +14,9 @@ import java.util.concurrent.TimeUnit
 class OnlineMusicRepository(private val preferences: TunrPreferences) {
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(16, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(14, TimeUnit.SECONDS)
+        .followRedirects(true)
         .build()
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -25,6 +26,12 @@ class OnlineMusicRepository(private val preferences: TunrPreferences) {
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36"
         private const val STREAM_TTL_MS = 45 * 60 * 1000L
+
+        private val PIPED_INSTANCES = listOf(
+            "https://api.piped.private.coffee",
+            "https://pipedapi.kavin.rocks",
+            "https://pipedapi.adminforge.de"
+        )
 
         val curatedRadioStations = listOf(
             RadioStation(
@@ -51,7 +58,7 @@ class OnlineMusicRepository(private val preferences: TunrPreferences) {
                 subtitle = "Chart dunia terkini & rilisan baru",
                 query = "Sabrina Carpenter Billie Eilish The Weeknd",
                 accentHex = 0xFF1D976C,
-                secondaryHex = 0xFF93F9B9,
+                secondaryHex = 0xFF5CE1A8,
                 badge = "WORLDWIDE"
             ),
             RadioStation(
@@ -130,8 +137,11 @@ class OnlineMusicRepository(private val preferences: TunrPreferences) {
     }
 
     /**
-     * Resolves a playable full-length audio stream URL for any online track using
-     * InnerTube YouTube Music search + multi-client player resolver, with iTunes preview fallback.
+     * Multi-tier resilient full-length audio resolver:
+     * 1. Local content:// audio URI
+     * 2. Piped public audio stream API (direct M4A/Opus, zero-403)
+     * 3. InnerTube multi-client YouTube Music resolver
+     * 4. Guaranteed Apple CDN AAC preview fallback
      */
     suspend fun resolveStreamUrl(track: Track): String? = withContext(Dispatchers.IO) {
         if (track.isLocal && !track.audioUri.isNullOrBlank()) {
@@ -149,20 +159,74 @@ class OnlineMusicRepository(private val preferences: TunrPreferences) {
             ?: searchYouTubeMusicVideoId("${track.title} ${track.artist}")
 
         if (!videoId.isNullOrBlank()) {
-            val streamUrl = fetchInnerTubeAudioStream(videoId)
-            if (!streamUrl.isNullOrBlank()) {
+            // Tier 1: Piped audio streams (most reliable on Android ExoPlayer)
+            val pipedUrl = fetchPipedAudioStream(videoId)
+            if (!pipedUrl.isNullOrBlank()) {
                 synchronized(streamUrlCache) {
-                    streamUrlCache[cacheKey] = streamUrl to System.currentTimeMillis()
+                    streamUrlCache[cacheKey] = pipedUrl to System.currentTimeMillis()
                 }
-                return@withContext streamUrl
+                return@withContext pipedUrl
+            }
+
+            // Tier 2: InnerTube multi-client direct audio
+            val innerUrl = fetchInnerTubeAudioStream(videoId)
+            if (!innerUrl.isNullOrBlank()) {
+                synchronized(streamUrlCache) {
+                    streamUrlCache[cacheKey] = innerUrl to System.currentTimeMillis()
+                }
+                return@withContext innerUrl
             }
         }
 
-        // Graceful fallback to high-quality AAC preview if InnerTube is rate-limited
+        // Tier 3: Guaranteed Apple CDN AAC stream
         track.previewUrl?.takeIf { it.isNotBlank() }
     }
 
+    private fun fetchPipedAudioStream(videoId: String): String? {
+        for (base in PIPED_INSTANCES) {
+            val body = httpGet("$base/streams/$videoId") ?: continue
+            val url = runCatching {
+                val root = JSONObject(body)
+                val streams = root.optJSONArray("audioStreams") ?: return@runCatching null
+                var bestUrl: String? = null
+                var bestScore = -1
+                for (i in 0 until streams.length()) {
+                    val item = streams.optJSONObject(i) ?: continue
+                    val u = item.optString("url")
+                    if (u.isBlank()) continue
+                    val mime = item.optString("mimeType").lowercase()
+                    val bitrate = item.optInt("bitrate", 0)
+                    val score = bitrate + if (mime.contains("mp4") || mime.contains("m4a")) 60000 else 0
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestUrl = u
+                    }
+                }
+                bestUrl
+            }.getOrNull()
+            if (!url.isNullOrBlank()) return url
+        }
+        return null
+    }
+
     private fun searchYouTubeMusicVideoId(query: String): String? {
+        // 1. Try Piped music search first (fast & never consent-gated)
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        for (base in PIPED_INSTANCES) {
+            val body = httpGet("$base/search?q=$encoded&filter=music_songs") ?: continue
+            val vid = runCatching {
+                val items = JSONObject(body).optJSONArray("items") ?: return@runCatching null
+                for (i in 0 until items.length()) {
+                    val urlPath = items.optJSONObject(i)?.optString("url").orEmpty()
+                    val match = Regex("v=([a-zA-Z0-9_-]{11})").find(urlPath)
+                    if (match != null) return@runCatching match.groupValues[1]
+                }
+                null
+            }.getOrNull()
+            if (!vid.isNullOrBlank()) return vid
+        }
+
+        // 2. Fallback to InnerTube YouTube Music search
         val payload = JSONObject().apply {
             put("query", query)
             put("params", "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D")
@@ -184,29 +248,10 @@ class OnlineMusicRepository(private val preferences: TunrPreferences) {
             )
         )
         if (!body.isNullOrBlank()) {
-            val regex = Regex("\"videoId\"\\s*:\\s*\"([a-zA-Z0-9_-]{11})\"")
-            val match = regex.find(body)
+            val match = Regex("\"videoId\"\\s*:\\s*\"([a-zA-Z0-9_-]{11})\"").find(body)
             if (match != null) return match.groupValues[1]
         }
-
-        // Fallback to standard YouTube InnerTube search
-        val ytPayload = JSONObject().apply {
-            put("query", "$query official audio")
-            put("context", JSONObject().apply {
-                put("client", JSONObject().apply {
-                    put("clientName", "WEB")
-                    put("clientVersion", "2.20250219.00.00")
-                    put("hl", "en")
-                    put("gl", "ID")
-                })
-            })
-        }
-        val ytBody = httpPost(
-            url = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false",
-            jsonBody = ytPayload.toString()
-        ) ?: return null
-        val match = Regex("\"videoId\"\\s*:\\s*\"([a-zA-Z0-9_-]{11})\"").find(ytBody)
-        return match?.groupValues?.get(1)
+        return null
     }
 
     private fun fetchInnerTubeAudioStream(videoId: String): String? {
@@ -274,9 +319,6 @@ class OnlineMusicRepository(private val preferences: TunrPreferences) {
         }.getOrNull()
     }
 
-    /**
-     * Fetches synced lyrics (ELRC/LRC) with offline disk caching (iOS 26.2 Offline Lyrics parity).
-     */
     suspend fun fetchSyncedLyrics(track: Track): List<LyricLine> = withContext(Dispatchers.IO) {
         val cacheKey = "${track.artist}_${track.title}"
         val cached = preferences.readOfflineLyrics(cacheKey)
@@ -289,7 +331,6 @@ class OnlineMusicRepository(private val preferences: TunrPreferences) {
         val cleanArtist = track.artist.split(",", "&", "feat.", "ft.").firstOrNull()?.trim().orEmpty()
         val durationSec = (track.durationMs / 1000L).coerceAtLeast(0L)
 
-        // 1. LRCLIB exact match
         val lrcGetUrl = buildString {
             append("https://lrclib.net/api/get?track_name=")
             append(URLEncoder.encode(cleanTitle, "UTF-8"))
@@ -297,7 +338,7 @@ class OnlineMusicRepository(private val preferences: TunrPreferences) {
             append(URLEncoder.encode(cleanArtist, "UTF-8"))
             if (durationSec > 0) append("&duration=$durationSec")
         }
-        val exactBody = httpGet(lrcGetUrl, userAgent = "Tunr/1.0.0 (https://github.com/krm-sudo/Tunr)")
+        val exactBody = httpGet(lrcGetUrl, userAgent = "Tunr/1.0.1 (https://github.com/krm-sudo/Tunr)")
         val exactSynced = exactBody?.let { extractLrclibText(it) }
         if (!exactSynced.isNullOrBlank()) {
             preferences.saveOfflineLyrics(cacheKey, exactSynced)
@@ -305,10 +346,9 @@ class OnlineMusicRepository(private val preferences: TunrPreferences) {
             if (parsed.isNotEmpty()) return@withContext parsed
         }
 
-        // 2. LRCLIB search fallback
         val searchUrl = "https://lrclib.net/api/search?q=" +
             URLEncoder.encode("$cleanTitle $cleanArtist", "UTF-8")
-        val searchBody = httpGet(searchUrl, userAgent = "Tunr/1.0.0 (https://github.com/krm-sudo/Tunr)")
+        val searchBody = httpGet(searchUrl, userAgent = "Tunr/1.0.1 (https://github.com/krm-sudo/Tunr)")
         if (!searchBody.isNullOrBlank()) {
             val arr = runCatching { JSONArray(searchBody) }.getOrNull()
             if (arr != null) {
@@ -385,7 +425,6 @@ class OnlineMusicRepository(private val preferences: TunrPreferences) {
         }
 
         if (rawEntries.isEmpty()) {
-            // Plain text fallback
             val plainLines = raw.lines().map { it.trim() }.filter { it.isNotEmpty() }
             val step = ((if (trackDurationMs > 10_000L) trackDurationMs else 180_000L) / plainLines.size.coerceAtLeast(1))
             return plainLines.mapIndexed { idx, txt ->

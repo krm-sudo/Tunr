@@ -1,7 +1,6 @@
 package com.app.tunr.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +35,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -48,6 +49,7 @@ import com.app.tunr.data.Track
 import com.app.tunr.ui.components.ArtworkThumb
 import com.app.tunr.ui.components.TrackRowItem
 import com.app.tunr.ui.components.TunrIcons
+import com.app.tunr.ui.components.bouncyClickable
 import com.app.tunr.ui.theme.LocalTunrColors
 import com.app.tunr.ui.theme.TunrRed
 import kotlinx.coroutines.delay
@@ -65,6 +67,14 @@ fun SearchScreen(
     onAddToUpNext: (Track) -> Unit
 ) {
     val colors = LocalTunrColors.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+
+    fun dismissKeyboard() {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
+
     var query by remember(initialQuery) { mutableStateOf(initialQuery) }
     var onlineTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
     var onlineAlbums by remember { mutableStateOf<List<AlbumInfo>>(emptyList()) }
@@ -90,7 +100,7 @@ fun SearchScreen(
             return@LaunchedEffect
         }
         isSearching = true
-        delay(320L)
+        delay(280L)
         onlineTracks = onlineRepo.searchTracks(query.trim(), limit = 20)
         onlineAlbums = onlineRepo.searchAlbums(query.trim(), limit = 8)
         isSearching = false
@@ -114,25 +124,28 @@ fun SearchScreen(
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(42.dp)
                     .clip(CircleShape)
                     .background(colors.elevatedSurface)
-                    .clickable(onClick = onBack),
+                    .bouncyClickable {
+                        dismissKeyboard()
+                        onBack()
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = TunrIcons.ChevronLeft,
                     contentDescription = "Back",
                     tint = colors.onBackground,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
 
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .height(44.dp)
-                    .clip(RoundedCornerShape(22.dp))
+                    .height(46.dp)
+                    .clip(RoundedCornerShape(23.dp))
                     .background(colors.surface)
                     .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -141,15 +154,15 @@ fun SearchScreen(
                     imageVector = TunrIcons.Search,
                     contentDescription = null,
                     tint = colors.tertiaryText,
-                    modifier = Modifier.size(17.dp)
+                    modifier = Modifier.size(18.dp)
                 )
-                Spacer(modifier = Modifier.width(9.dp))
+                Spacer(modifier = Modifier.width(10.dp))
                 Box(modifier = Modifier.weight(1f)) {
                     if (query.isEmpty()) {
                         Text(
                             text = "Artists, Songs, Lyrics & Local...",
                             color = colors.tertiaryText,
-                            fontSize = 15.sp,
+                            fontSize = 15.5.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -160,22 +173,22 @@ fun SearchScreen(
                         singleLine = true,
                         textStyle = TextStyle(
                             color = colors.onBackground,
-                            fontSize = 15.sp,
+                            fontSize = 15.5.sp,
                             fontWeight = FontWeight.Normal
                         ),
                         cursorBrush = SolidColor(TunrRed),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = {}),
+                        keyboardActions = KeyboardActions(onSearch = { dismissKeyboard() }),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
                 if (query.isNotEmpty()) {
                     Box(
                         modifier = Modifier
-                            .size(24.dp)
+                            .size(26.dp)
                             .clip(CircleShape)
                             .background(colors.elevatedSurface)
-                            .clickable { query = "" },
+                            .bouncyClickable { query = "" },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -191,7 +204,7 @@ fun SearchScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 175.dp)
+            contentPadding = PaddingValues(bottom = 185.dp)
         ) {
             if (query.isBlank()) {
                 item(key = "quick_hdr") {
@@ -207,13 +220,16 @@ fun SearchScreen(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(18.dp))
                                     .background(colors.surface)
-                                    .clickable { query = tag }
-                                    .padding(horizontal = 14.dp, vertical = 9.dp)
+                                    .bouncyClickable {
+                                        query = tag
+                                        dismissKeyboard()
+                                    }
+                                    .padding(horizontal = 15.dp, vertical = 10.dp)
                             ) {
                                 Text(
                                     text = tag,
                                     color = colors.onBackground,
-                                    fontSize = 13.5.sp,
+                                    fontSize = 14.sp,
                                     fontWeight = FontWeight.Medium
                                 )
                             }
@@ -243,8 +259,14 @@ fun SearchScreen(
                             track = track,
                             isCurrent = track.id == currentTrackId,
                             isFavorite = track.id in favoriteIds,
-                            onClick = { onTrackClick(track, localMatches) },
-                            onMoreClick = { onAddToUpNext(track) }
+                            onClick = {
+                                dismissKeyboard()
+                                onTrackClick(track, localMatches)
+                            },
+                            onMoreClick = {
+                                dismissKeyboard()
+                                onAddToUpNext(track)
+                            }
                         )
                     }
                 }
@@ -261,15 +283,18 @@ fun SearchScreen(
                             items(onlineAlbums, key = { "salb_${it.id}" }) { album ->
                                 Column(
                                     modifier = Modifier
-                                        .width(136.dp)
-                                        .clickable { onAlbumClick(album) }
+                                        .width(142.dp)
+                                        .bouncyClickable(pressedScale = 0.95f) {
+                                            dismissKeyboard()
+                                            onAlbumClick(album)
+                                        }
                                 ) {
-                                    ArtworkThumb(url = album.artworkUrl, size = 136.dp, cornerRadius = 12.dp)
+                                    ArtworkThumb(url = album.artworkUrl, size = 142.dp, cornerRadius = 14.dp)
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
                                         text = album.title,
                                         color = colors.onBackground,
-                                        fontSize = 13.sp,
+                                        fontSize = 14.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -277,7 +302,7 @@ fun SearchScreen(
                                     Text(
                                         text = album.artist,
                                         color = colors.secondaryText,
-                                        fontSize = 12.sp,
+                                        fontSize = 12.5.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -296,8 +321,14 @@ fun SearchScreen(
                             track = track,
                             isCurrent = track.id == currentTrackId,
                             isFavorite = track.id in favoriteIds,
-                            onClick = { onTrackClick(track, onlineTracks) },
-                            onMoreClick = { onAddToUpNext(track) }
+                            onClick = {
+                                dismissKeyboard()
+                                onTrackClick(track, onlineTracks)
+                            },
+                            onMoreClick = {
+                                dismissKeyboard()
+                                onAddToUpNext(track)
+                            }
                         )
                     }
                 }

@@ -405,7 +405,7 @@ fun SettingsSheet(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "Tunr v1.0.0",
+                        text = "Tunr v1.0.1",
                         color = colors.secondaryText,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold

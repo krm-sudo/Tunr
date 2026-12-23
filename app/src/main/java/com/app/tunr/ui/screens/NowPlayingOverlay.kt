@@ -7,14 +7,18 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +34,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -39,8 +44,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -54,10 +57,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -76,6 +82,7 @@ import com.app.tunr.data.Track
 import com.app.tunr.player.PlaybackUiState
 import com.app.tunr.ui.components.ArtworkThumb
 import com.app.tunr.ui.components.TunrIcons
+import com.app.tunr.ui.components.bouncyClickable
 import com.app.tunr.ui.theme.TunrRed
 
 private enum class NowPlayingMode {
@@ -86,9 +93,10 @@ private enum class NowPlayingMode {
 
 /**
  * Full-Screen Apple Music iOS 26.2 / 27 Now Playing Overlay:
- * - Animated full-bleed atmospheric mesh gradient from album artwork
- * - Word-by-word synced Offline Lyrics (308712.jpg)
- * - Automatic 2-Column Landscape Split-Screen (308721.mp4)
+ * - Zero layout overflow on any aspect ratio
+ * - Custom sleek iOS 26 scrubber & volume bar (expands smoothly when dragging)
+ * - Live drag-to-dismiss on top handle with spring snap-back
+ * - Word-synced Offline Lyrics (308712.jpg) & Landscape 2-Column Split-Screen (308721.mp4)
  */
 @Composable
 fun NowPlayingOverlay(
@@ -108,22 +116,30 @@ fun NowPlayingOverlay(
     val config = LocalConfiguration.current
     val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
     var mode by remember { mutableStateOf(NowPlayingMode.ARTWORK) }
-    var dismissDragY by remember { mutableFloatStateOf(0f) }
+    var rawDragY by remember { mutableFloatStateOf(0f) }
+
+    val animatedDragY by animateFloatAsState(
+        targetValue = rawDragY,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+        label = "DismissDragY"
+    )
+    val dismissProgress = (animatedDragY / 420f).coerceIn(0f, 1f)
+    val cornerDp = (dismissProgress * 36f).dp
 
     val pal = state.artworkPalette
     val animDom by animateColorAsState(
         targetValue = pal.dominant,
-        animationSpec = tween(700, easing = FastOutSlowInEasing),
+        animationSpec = tween(750, easing = FastOutSlowInEasing),
         label = "NpDom"
     )
     val animDark by animateColorAsState(
         targetValue = pal.darkMuted,
-        animationSpec = tween(700, easing = FastOutSlowInEasing),
+        animationSpec = tween(750, easing = FastOutSlowInEasing),
         label = "NpDark"
     )
     val animVib by animateColorAsState(
         targetValue = pal.vibrant,
-        animationSpec = tween(700, easing = FastOutSlowInEasing),
+        animationSpec = tween(750, easing = FastOutSlowInEasing),
         label = "NpVib"
     )
 
@@ -132,7 +148,7 @@ fun NowPlayingOverlay(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(9000, easing = FastOutSlowInEasing),
+            animation = tween(8500, easing = FastOutSlowInEasing),
             repeatMode = AnimRepeatMode.Reverse
         ),
         label = "MeshDrift"
@@ -141,28 +157,25 @@ fun NowPlayingOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .graphicsLayer {
+                translationY = animatedDragY.coerceAtLeast(0f)
+                val s = 1f - dismissProgress * 0.04f
+                scaleX = s
+                scaleY = s
+            }
+            .clip(RoundedCornerShape(topStart = cornerDp, topEnd = cornerDp))
             .background(
                 Brush.linearGradient(
                     colors = listOf(
                         animDom.copy(alpha = 0.96f),
                         animDark,
-                        animVib.copy(alpha = 0.48f),
-                        Color(0xFF0A0A0D)
+                        animVib.copy(alpha = 0.45f),
+                        Color(0xFF0A0A0E)
                     ),
-                    start = Offset(0f, 300f * drift),
-                    end = Offset(1100f, 1800f - 300f * drift)
+                    start = Offset(0f, 260f * drift),
+                    end = Offset(1080f, 1850f - 260f * drift)
                 )
             )
-            .pointerInput(Unit) {
-                detectVerticalDragGestures(
-                    onDragStart = { dismissDragY = 0f },
-                    onVerticalDrag = { _, dragAmount -> dismissDragY += dragAmount },
-                    onDragEnd = {
-                        if (dismissDragY > 160f) onDismiss()
-                        dismissDragY = 0f
-                    }
-                )
-            }
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
@@ -171,13 +184,12 @@ fun NowPlayingOverlay(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 24.dp, vertical = 14.dp),
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(24.dp)
             ) {
-                // Left Column: Artwork + Metadata + Scrubber + Transport
                 Column(
                     modifier = Modifier
-                        .weight(0.46f)
+                        .weight(0.45f)
                         .fillMaxHeight(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceBetween
@@ -187,14 +199,21 @@ fun NowPlayingOverlay(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = TunrIcons.ChevronDown,
-                            contentDescription = "Close",
-                            tint = Color.White.copy(alpha = 0.8f),
+                        Box(
                             modifier = Modifier
-                                .size(22.dp)
-                                .clickable(onClick = onDismiss)
-                        )
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .bouncyClickable(0.85f, onClick = onDismiss),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = TunrIcons.ChevronDown,
+                                contentDescription = "Close",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             LandscapePanelChip(
                                 icon = TunrIcons.QuoteBubble,
@@ -209,14 +228,21 @@ fun NowPlayingOverlay(
                         }
                     }
 
-                    NowPlayingArtworkCard(
-                        track = state.currentTrack,
-                        isPlaying = state.isPlaying,
+                    Box(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(vertical = 8.dp)
-                            .aspectRatio(1f)
-                    )
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        NowPlayingArtworkCard(
+                            track = state.currentTrack,
+                            isPlaying = state.isPlaying,
+                            modifier = Modifier
+                                .sizeIn(maxWidth = 220.dp, maxHeight = 220.dp)
+                                .aspectRatio(1f, matchHeightConstraintsFirst = true)
+                        )
+                    }
 
                     NowPlayingControlsBlock(
                         state = state,
@@ -231,10 +257,9 @@ fun NowPlayingOverlay(
                     )
                 }
 
-                // Right Column: Live Word-Synced Lyrics OR Up Next Queue
                 Box(
                     modifier = Modifier
-                        .weight(0.54f)
+                        .weight(0.55f)
                         .fillMaxHeight()
                 ) {
                     if (mode == NowPlayingMode.QUEUE) {
@@ -258,36 +283,61 @@ fun NowPlayingOverlay(
                 }
             }
         } else {
-            // Portrait Apple Music iOS 26.2 / 27 Layout
+            // Portrait Apple Music iOS 26.2 / 27 Layout (Guaranteed Zero Overlap)
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 24.dp, vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Grab Handle
+                // Dedicated Drag-to-Dismiss Top Grab Handle Zone
                 Box(
                     modifier = Modifier
-                        .padding(top = 4.dp, bottom = 10.dp)
-                        .width(42.dp)
-                        .height(5.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.42f))
-                        .clickable(onClick = onDismiss)
-                )
+                        .fillMaxWidth()
+                        .height(28.dp)
+                        .pointerInput(Unit) {
+                            detectVerticalDragGestures(
+                                onDragEnd = {
+                                    if (rawDragY > 140f) onDismiss()
+                                    rawDragY = 0f
+                                },
+                                onDragCancel = { rawDragY = 0f },
+                                onVerticalDrag = { _, dragAmount ->
+                                    rawDragY = (rawDragY + dragAmount).coerceAtLeast(0f)
+                                }
+                            )
+                        }
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(42.dp)
+                            .height(5.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.44f))
+                    )
+                }
 
                 when (mode) {
                     NowPlayingMode.ARTWORK -> {
-                        Spacer(modifier = Modifier.weight(0.3f))
-                        NowPlayingArtworkCard(
-                            track = state.currentTrack,
-                            isPlaying = state.isPlaying,
+                        // Artwork cleanly fills available vertical space without ever crushing controls
+                        Box(
                             modifier = Modifier
+                                .weight(1f)
                                 .fillMaxWidth()
-                                .padding(horizontal = 6.dp)
-                                .aspectRatio(1f)
-                        )
-                        Spacer(modifier = Modifier.weight(0.5f))
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            NowPlayingArtworkCard(
+                                track = state.currentTrack,
+                                isPlaying = state.isPlaying,
+                                modifier = Modifier
+                                    .sizeIn(maxWidth = 310.dp, maxHeight = 310.dp)
+                                    .aspectRatio(1f, matchHeightConstraintsFirst = true)
+                            )
+                        }
+
                         NowPlayingControlsBlock(
                             state = state,
                             isFavorite = state.currentTrack?.id in favoriteIds,
@@ -299,12 +349,13 @@ fun NowPlayingOverlay(
                             onArtistClick = onArtistClick,
                             compact = false
                         )
-                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Spacer(modifier = Modifier.height(16.dp))
                         SystemVolumeBar()
+                        Spacer(modifier = Modifier.height(12.dp))
                     }
 
                     NowPlayingMode.LYRICS -> {
-                        // Compact Top Header (308712.jpg): Mini Cover + Title/Artist + ☆ + •••
                         CompactNowPlayingHeader(
                             track = state.currentTrack,
                             isFavorite = state.currentTrack?.id in favoriteIds,
@@ -344,13 +395,11 @@ fun NowPlayingOverlay(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Bottom Mode Bar: Lyrics | AirPlay/Status | Queue
+                // Bottom Mode Bar: Lyrics | AirPlay | Queue
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 6.dp),
+                        .padding(horizontal = 26.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -386,10 +435,10 @@ private fun NowPlayingArtworkCard(
     modifier: Modifier = Modifier
 ) {
     val scale by animateFloatAsState(
-        targetValue = if (isPlaying) 1.0f else 0.86f,
+        targetValue = if (isPlaying) 1.0f else 0.84f,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessLow
+            dampingRatio = 0.62f,
+            stiffness = 220f
         ),
         label = "ArtScale"
     )
@@ -400,7 +449,7 @@ private fun NowPlayingArtworkCard(
                 scaleX = scale
                 scaleY = scale
             }
-            .shadow(22.dp, RoundedCornerShape(18.dp), ambientColor = Color.Black, spotColor = Color.Black)
+            .shadow(24.dp, RoundedCornerShape(18.dp), ambientColor = Color.Black, spotColor = Color.Black)
             .clip(RoundedCornerShape(18.dp))
             .background(Color.White.copy(alpha = 0.12f)),
         contentAlignment = Alignment.Center
@@ -408,7 +457,7 @@ private fun NowPlayingArtworkCard(
         Icon(
             imageVector = TunrIcons.MusicNote,
             contentDescription = null,
-            tint = Color.White.copy(alpha = 0.4f),
+            tint = Color.White.copy(alpha = 0.42f),
             modifier = Modifier.size(72.dp)
         )
         if (!track?.artworkUrl.isNullOrBlank()) {
@@ -443,7 +492,7 @@ private fun NowPlayingControlsBlock(
     val displayedPosMs = if (scrubbing) (scrubValue * duration).toLong() else state.positionMs
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        // Title + Artist + Star Favorite
+        // Title + Artist + Favorite
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -452,36 +501,37 @@ private fun NowPlayingControlsBlock(
                 Text(
                     text = track?.title ?: "Not Playing",
                     color = Color.White,
-                    fontSize = if (compact) 18.sp else 21.sp,
+                    fontSize = if (compact) 18.sp else 22.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = track?.artist ?: "Tunr Music",
-                    color = Color.White.copy(alpha = 0.72f),
-                    fontSize = if (compact) 14.sp else 16.sp,
+                    color = Color.White.copy(alpha = 0.74f),
+                    fontSize = if (compact) 14.sp else 16.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clickable {
-                        track?.artist?.let(onArtistClick)
-                    }
+                    modifier = Modifier.clickable { track?.artist?.let(onArtistClick) }
                 )
             }
 
+            Spacer(modifier = Modifier.width(10.dp))
+
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(38.dp)
                     .clip(CircleShape)
                     .background(Color.White.copy(alpha = 0.16f))
-                    .clickable(onClick = onToggleFavorite),
+                    .bouncyClickable(0.82f, onClick = onToggleFavorite),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = if (isFavorite) TunrIcons.StarFill else TunrIcons.Star,
                     contentDescription = "Favorite",
-                    tint = if (isFavorite) Color.White else Color.White.copy(alpha = 0.85f),
-                    modifier = Modifier.size(17.dp)
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
@@ -491,14 +541,15 @@ private fun NowPlayingControlsBlock(
             Text(
                 text = state.statusMessage,
                 color = Color(0xFFFFD166),
-                fontSize = 12.sp
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
             )
         }
 
-        Spacer(modifier = Modifier.height(if (compact) 6.dp else 14.dp))
+        Spacer(modifier = Modifier.height(if (compact) 10.dp else 16.dp))
 
-        // Glossy iOS Scrubber
-        Slider(
+        // Sleek Custom iOS 26 Scrubber (no bulky Material3 Slider)
+        TunrIosBarSlider(
             value = currentRatio,
             onValueChange = {
                 scrubbing = true
@@ -507,16 +558,10 @@ private fun NowPlayingControlsBlock(
             onValueChangeFinished = {
                 onSeekTo((scrubValue * duration).toLong())
                 scrubbing = false
-            },
-            colors = SliderDefaults.colors(
-                thumbColor = Color.White,
-                activeTrackColor = Color.White,
-                inactiveTrackColor = Color.White.copy(alpha = 0.25f)
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(26.dp)
+            }
         )
+
+        Spacer(modifier = Modifier.height(6.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -525,36 +570,37 @@ private fun NowPlayingControlsBlock(
         ) {
             Text(
                 text = formatTimeMs(displayedPosMs),
-                color = Color.White.copy(alpha = 0.65f),
+                color = Color.White.copy(alpha = 0.68f),
                 fontSize = 11.5.sp,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.SemiBold
             )
             if (track?.isLossless == true) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(RoundedCornerShape(5.dp))
                         .background(Color.White.copy(alpha = 0.14f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
                 ) {
                     Text(
-                        text = if (track.isLocal) "LOSSLESS LOCAL" else "HI-RES STREAM",
-                        color = Color.White.copy(alpha = 0.85f),
+                        text = if (track.isLocal) "LOSSLESS" else "HI-RES STREAM",
+                        color = Color.White.copy(alpha = 0.88f),
                         fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.4.sp
                     )
                 }
             }
             Text(
                 text = "-${formatTimeMs((duration - displayedPosMs).coerceAtLeast(0L))}",
-                color = Color.White.copy(alpha = 0.65f),
+                color = Color.White.copy(alpha = 0.68f),
                 fontSize = 11.5.sp,
-                fontWeight = FontWeight.Medium
+                fontWeight = FontWeight.SemiBold
             )
         }
 
-        Spacer(modifier = Modifier.height(if (compact) 6.dp else 16.dp))
+        Spacer(modifier = Modifier.height(if (compact) 10.dp else 20.dp))
 
-        // Transport Controls
+        // Bouncy Apple Music Transport Controls
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceEvenly,
@@ -562,24 +608,24 @@ private fun NowPlayingControlsBlock(
         ) {
             Box(
                 modifier = Modifier
-                    .size(54.dp)
+                    .size(58.dp)
                     .clip(CircleShape)
-                    .clickable(onClick = onSkipPrevious),
+                    .bouncyClickable(0.80f, onClick = onSkipPrevious),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = TunrIcons.BackwardFill,
                     contentDescription = "Previous",
                     tint = Color.White,
-                    modifier = Modifier.size(if (compact) 28.dp else 34.dp)
+                    modifier = Modifier.size(if (compact) 28.dp else 36.dp)
                 )
             }
 
             Box(
                 modifier = Modifier
-                    .size(if (compact) 58.dp else 70.dp)
+                    .size(if (compact) 62.dp else 74.dp)
                     .clip(CircleShape)
-                    .clickable(onClick = onPlayPause),
+                    .bouncyClickable(0.82f, onClick = onPlayPause),
                 contentAlignment = Alignment.Center
             ) {
                 if (state.isBuffering) {
@@ -593,23 +639,99 @@ private fun NowPlayingControlsBlock(
                         imageVector = if (state.isPlaying) TunrIcons.PauseFill else TunrIcons.PlayFill,
                         contentDescription = if (state.isPlaying) "Pause" else "Play",
                         tint = Color.White,
-                        modifier = Modifier.size(if (compact) 36.dp else 44.dp)
+                        modifier = Modifier.size(if (compact) 36.dp else 46.dp)
                     )
                 }
             }
 
             Box(
                 modifier = Modifier
-                    .size(54.dp)
+                    .size(58.dp)
                     .clip(CircleShape)
-                    .clickable(onClick = onSkipNext),
+                    .bouncyClickable(0.80f, onClick = onSkipNext),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = TunrIcons.ForwardFill,
                     contentDescription = "Next",
                     tint = Color.White,
-                    modifier = Modifier.size(if (compact) 28.dp else 34.dp)
+                    modifier = Modifier.size(if (compact) 28.dp else 36.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Authentic sleek Apple Music iOS 26 bar scrubber / volume slider:
+ * Thin 5.5dp translucent track that springs smoothly to 10dp height while dragging.
+ */
+@Composable
+private fun TunrIosBarSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    var dragging by remember { mutableStateOf(false) }
+    val trackHeight by animateDpAsState(
+        targetValue = if (dragging) 10.dp else 5.5.dp,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 460f),
+        label = "BarHeight"
+    )
+    val clamped = value.coerceIn(0f, 1f)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(26.dp)
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    val ratio = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    onValueChange(ratio)
+                    onValueChangeFinished()
+                }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        dragging = true
+                        val ratio = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        onValueChange(ratio)
+                    },
+                    onDragEnd = {
+                        dragging = false
+                        onValueChangeFinished()
+                    },
+                    onDragCancel = {
+                        dragging = false
+                        onValueChangeFinished()
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        val ratio = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                        onValueChange(ratio)
+                    }
+                )
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(trackHeight)
+        ) {
+            val radius = CornerRadius(size.height / 2f, size.height / 2f)
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.24f),
+                size = size,
+                cornerRadius = radius
+            )
+            val fillW = (size.width * clamped).coerceIn(0f, size.width)
+            if (fillW > 0f) {
+                drawRoundRect(
+                    color = if (dragging) Color.White else Color.White.copy(alpha = 0.88f),
+                    size = Size(fillW, size.height),
+                    cornerRadius = radius
                 )
             }
         }
@@ -626,17 +748,17 @@ private fun CompactNowPlayingHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onBackToArtwork)
+            .bouncyClickable(0.97f, onClick = onBackToArtwork)
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        ArtworkThumb(url = track?.artworkUrl, size = 48.dp, cornerRadius = 10.dp)
+        ArtworkThumb(url = track?.artworkUrl, size = 50.dp, cornerRadius = 10.dp)
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = track?.title ?: "Not Playing",
                 color = Color.White,
-                fontSize = 15.5.sp,
+                fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -651,25 +773,22 @@ private fun CompactNowPlayingHeader(
         }
         Box(
             modifier = Modifier
-                .size(34.dp)
+                .size(36.dp)
                 .clip(CircleShape)
                 .background(Color.White.copy(alpha = 0.16f))
-                .clickable(onClick = onToggleFavorite),
+                .bouncyClickable(0.82f, onClick = onToggleFavorite),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = if (isFavorite) TunrIcons.StarFill else TunrIcons.Star,
                 contentDescription = "Favorite",
                 tint = Color.White,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(17.dp)
             )
         }
     }
 }
 
-/**
- * Apple Music iOS 26.2 Word-Synced Offline Lyrics Panel (308712.jpg)
- */
 @Composable
 private fun SyncedLyricsPanel(
     lyrics: List<LyricLine>,
@@ -691,12 +810,12 @@ private fun SyncedLyricsPanel(
                     imageVector = TunrIcons.QuoteBubble,
                     contentDescription = null,
                     tint = Color.White.copy(alpha = 0.45f),
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(44.dp)
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
                     text = "Lirik sinkron tidak tersedia untuk lagu ini",
-                    color = Color.White.copy(alpha = 0.65f),
+                    color = Color.White.copy(alpha = 0.68f),
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -801,14 +920,14 @@ private fun UpNextQueuePanel(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (shuffleEnabled) Color.White else Color.White.copy(alpha = 0.16f))
-                        .clickable(onClick = onToggleShuffle)
-                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                        .bouncyClickable(0.86f, onClick = onToggleShuffle)
+                        .padding(horizontal = 13.dp, vertical = 8.dp)
                 ) {
                     Icon(
                         imageVector = TunrIcons.Shuffle,
                         contentDescription = "Shuffle",
                         tint = if (shuffleEnabled) Color.Black else Color.White,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                 }
 
@@ -816,14 +935,14 @@ private fun UpNextQueuePanel(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (repeatMode != RepeatMode.OFF) Color.White else Color.White.copy(alpha = 0.16f))
-                        .clickable(onClick = onCycleRepeat)
-                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                        .bouncyClickable(0.86f, onClick = onCycleRepeat)
+                        .padding(horizontal = 13.dp, vertical = 8.dp)
                 ) {
                     Icon(
                         imageVector = if (repeatMode == RepeatMode.ONE) TunrIcons.RepeatOne else TunrIcons.Repeat,
                         contentDescription = "Repeat",
                         tint = if (repeatMode != RepeatMode.OFF) Color.Black else Color.White,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                 }
             }
@@ -841,17 +960,17 @@ private fun UpNextQueuePanel(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(if (isCur) Color.White.copy(alpha = 0.16f) else Color.Transparent)
-                        .clickable { onSelectIndex(idx) }
+                        .bouncyClickable(0.97f) { onSelectIndex(idx) }
                         .padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ArtworkThumb(url = track.artworkUrl, size = 44.dp, cornerRadius = 8.dp)
+                    ArtworkThumb(url = track.artworkUrl, size = 46.dp, cornerRadius = 9.dp)
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = track.title,
                             color = if (isCur) TunrRed else Color.White,
-                            fontSize = 14.5.sp,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -859,7 +978,7 @@ private fun UpNextQueuePanel(
                         Text(
                             text = track.artist,
                             color = Color.White.copy(alpha = 0.68f),
-                            fontSize = 12.5.sp,
+                            fontSize = 13.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -869,7 +988,7 @@ private fun UpNextQueuePanel(
                             imageVector = TunrIcons.Waveform,
                             contentDescription = "Playing",
                             tint = Color.White,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
@@ -894,81 +1013,74 @@ private fun SystemVolumeBar() {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Icon(
             imageVector = TunrIcons.SpeakerMin,
             contentDescription = "Low Volume",
-            tint = Color.White.copy(alpha = 0.68f),
-            modifier = Modifier.size(15.dp)
+            tint = Color.White.copy(alpha = 0.72f),
+            modifier = Modifier.size(16.dp)
         )
-        Slider(
+        TunrIosBarSlider(
             value = volRatio,
             onValueChange = { v ->
                 volRatio = v
                 val target = (v * maxVol).toInt().coerceIn(0, maxVol)
                 audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
             },
-            colors = SliderDefaults.colors(
-                thumbColor = Color.White,
-                activeTrackColor = Color.White.copy(alpha = 0.88f),
-                inactiveTrackColor = Color.White.copy(alpha = 0.24f)
-            ),
-            modifier = Modifier
-                .weight(1f)
-                .height(24.dp)
+            modifier = Modifier.weight(1f)
         )
         Icon(
             imageVector = TunrIcons.SpeakerMax,
             contentDescription = "High Volume",
-            tint = Color.White.copy(alpha = 0.68f),
-            modifier = Modifier.size(17.dp)
+            tint = Color.White.copy(alpha = 0.72f),
+            modifier = Modifier.size(18.dp)
         )
     }
 }
 
 @Composable
 private fun BottomModeIcon(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     active: Boolean,
     onClick: () -> Unit
 ) {
     Box(
         modifier = Modifier
-            .size(40.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .size(44.dp)
+            .clip(RoundedCornerShape(12.dp))
             .background(if (active) Color.White else Color.Transparent)
-            .clickable(onClick = onClick),
+            .bouncyClickable(0.84f, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (active) Color.Black else Color.White.copy(alpha = 0.78f),
-            modifier = Modifier.size(20.dp)
+            tint = if (active) Color.Black else Color.White.copy(alpha = 0.82f),
+            modifier = Modifier.size(22.dp)
         )
     }
 }
 
 @Composable
 private fun LandscapePanelChip(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     active: Boolean,
     onClick: () -> Unit
 ) {
     Box(
         modifier = Modifier
-            .size(34.dp)
+            .size(36.dp)
             .clip(CircleShape)
             .background(if (active) Color.White else Color.White.copy(alpha = 0.16f))
-            .clickable(onClick = onClick),
+            .bouncyClickable(0.85f, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             tint = if (active) Color.Black else Color.White,
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(17.dp)
         )
     }
 }
